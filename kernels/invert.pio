@@ -1,0 +1,7 @@
+.program invert
+; 32-bit bitwise NOT
+.wrap_target
+pull block
+mov isr, ~osr
+push block
+.wrap

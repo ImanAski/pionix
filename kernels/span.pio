@@ -1,0 +1,8 @@
+.program span
+; Hold four GPIO color bits for count+1 loop cycles (not a video driver)
+.wrap_target
+pull block
+out x, 16
+out pins, 4
+hold: jmp x-- hold
+.wrap

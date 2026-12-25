@@ -1,0 +1,21 @@
+PioNix 0.1.0 — host validation
+
+gcc (Debian 14.2.0-19) 14.2.0
+Python 3.12.16
+./build-host/tests
+PASS assembler: encoding, labels, wraps, numeric syntax, bounds, rejection, built-ins
+PASS runtime (mock): program dedup/relocation, exhaustion, GPIO conflicts, FIFO,
+     parallel DMA, all five compute kernels, timeout, cancellation, rollback, reset
+All host tests passed.
+python3 tests/test_shell.py ./build-host/shell-test
+PASS shell transcript: manual FIFO, DMA, runtime assembly, errors, jobs, reset
+
+ASan/UBSan (LeakSanitizer disabled due to execution environment):
+PASS assembler: encoding, labels, wraps, numeric syntax, bounds, rejection, built-ins
+PASS runtime (mock): program dedup/relocation, exhaustion, GPIO conflicts, FIFO,
+     parallel DMA, all five compute kernels, timeout, cancellation, rollback, reset
+All host tests passed.
+
+Python syntax: PASS
+RP2040 target compilation: NOT RUN (SDK and cross compiler not installed).
+Physical USB/PIO/DMA validation: NOT RUN.

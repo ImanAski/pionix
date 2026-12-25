@@ -1,0 +1,7 @@
+.program echo
+; 32-bit FIFO loopback
+.wrap_target
+pull block
+mov isr, osr
+push block
+.wrap

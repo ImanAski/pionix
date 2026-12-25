@@ -1,0 +1,15 @@
+.program popcount
+; Count set bits in a 32-bit word
+.wrap_target
+pull block
+mov isr, ~null
+set y, 31
+bit: out x, 1
+jmp !x zero
+mov x, isr
+jmp x-- save
+save: mov isr, x
+zero: jmp y-- bit
+mov isr, ~isr
+push block
+.wrap

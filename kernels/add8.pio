@@ -1,0 +1,14 @@
+.program add8
+; Add two packed unsigned bytes (A in bits 7:0, B in 15:8)
+.wrap_target
+pull block
+out x, 8
+out y, 8
+mov x, ~x
+loop: jmp y-- inc
+mov isr, ~x
+push block
+jmp done
+inc: jmp x-- loop
+done: nop
+.wrap

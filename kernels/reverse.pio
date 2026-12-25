@@ -1,0 +1,7 @@
+.program reverse
+; 32-bit bit reversal
+.wrap_target
+pull block
+mov isr, ::osr
+push block
+.wrap
