@@ -1,4 +1,5 @@
 #include "shell.h"
+#include "lab.h"
 #include "assembler.h"
 #include "compute.h"
 #include "kernels.h"
@@ -74,6 +75,7 @@ static void help(void) {
          "  dma cancel SM           abort/discard job\n"
          "  timeout MS              set FIFO/DMA timeout (1..30000)\n"
          "SM 0..3 = PIO0; 4..7 = PIO1. No DMA memory addresses exposed.");
+    lab_help();
 }
 static void show_sms(void) {
     puts("SM  PIO  STATE     OFFSET  WORDS  DIV       NAME");
@@ -154,13 +156,17 @@ static void command(char *s) {
         if(*p)*p++=0;
     }
     if(!argc)return;
+    lab_touch();
+    if(lab_command(argc,argv))return;
     if(is(argv[0],"help")&&argc==1)help();
     else if(is(argv[0],"info")&&argc==1)
-        printf("PioNix 0.1 | RP2040 | clk_sys=%" PRIu32 " Hz\n"
+        printf("PioNix Compute Lab 0.3 | RP2040 | clk_sys=%" PRIu32 " Hz\n"
             "8 PIO SMs | 12 DMA channels | 264 KiB SRAM | USB CDC\n"
             "core 0 monitor; core 1 reserved | FIFO/DMA timeout %" PRIu32 " ms\n",
             clock_get_hz(clk_sys),timeout_ms);
-    else if(is(argv[0],"reset")&&argc==1){compute_reset();puts("all PIO resources released");}
+    else if(is(argv[0],"reset")&&argc==1){compute_reset();puts("all PIO resources released");
+        lab_status_t st=lab_clock_restore();
+        if(st!=LAB_OK)printf("error: stock clock restore failed: %s\n",lab_status_name(st));}
     else if(is(argv[0],"clear")&&argc==1)fputs("\033[2J\033[H",stdout);
     else if(is(argv[0],"kernels")&&argc==1) {
         for(size_t i=0;i<kernel_count;++i)printf("%-10s %s\n",kernels[i].name,kernels[i].description);
@@ -224,7 +230,7 @@ static void submit(void) {
     }
     used=0;overflow=false;prompt();
 }
-void shell_init(void){puts("\nPioNix 0.1 — type help (press Enter if USB just connected)");prompt();}
+void shell_init(void){puts("\nPioNix Compute Lab 0.3 — type help (press Enter if USB just connected)");prompt();}
 void shell_poll(void) {
     int c=getchar_timeout_us(1000);
     if(c<0)return;

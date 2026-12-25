@@ -34,7 +34,7 @@ pio list
 # On the mock the async result might still be running; reset exercises cleanup.
 out = subprocess.check_output([sys.argv[1]], input=commands, text=True)
 for expected in (
-    "PioNix 0.1", "loaded invert into SM0", "0xedcba987 (3989547399)",
+    "PioNix Compute Lab 0.3", "loaded invert into SM0", "0xedcba987 (3989547399)",
     "0xffffffff (4294967295)", "0x00000000 (0)", "loaded custom into SM4",
     "0x80000000 (2147483648)", "assembly error at line 1:", "cancelled",
     "submitted SM0 job", "all PIO resources released", "PIO0 instruction memory: 0/32 used",

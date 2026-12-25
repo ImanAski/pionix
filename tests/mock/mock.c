@@ -123,6 +123,7 @@ void mock_advance(unsigned steps){
         }
     }
 }
+void mock_add_time(uint64_t us){ticks+=us;}
 uint64_t time_us_64(void){return ticks;}
 void tight_loop_contents(void){mock_advance(1);}
 uint32_t clock_get_hz(unsigned clk){(void)clk;return 125000000u;}

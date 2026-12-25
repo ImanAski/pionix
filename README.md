@@ -1,463 +1,352 @@
-# PioNix 0.1.0
+# PioNix Compute Lab 0.3.0
+Combined 0.2 (clock/telemetry/recovery) and 0.3 (bench/stress/sweep) release.
 
-A small interactive **PIO computing monitor** for Raspberry Pi Pico (RP2040).
-It treats the eight state machines as allocatable coprocessors. Assemble a
-new program in a USB terminal, load it into instruction memory, and stream
-data through it without reflashing the RP2040.
+A bare-metal RP2040 computational laboratory, extending the original PioNix
+0.1.0 source archive. The assembler, PIO allocator, FIFO and DMA job APIs,
+six built-in kernels and original serial client are preserved. Added:
+runtime clock control, reference-clock frequency measurement, watchdog
+recovery records, estimated die temperature, deterministic verified benchmarks,
+and a Windows-compatible experiment runner with CSV and SQLite logging.
 
-This is the foundation of a specialized operating system, not a POSIX kernel.
-It is intentionally plain C11 using the Pico C/C++ SDK. There is no RTOS,
-heap allocation in the monitor, third-party firmware dependency, filesystem,
-native user-process loader, or memory protection. Core 0 runs the monitor and
-cooperative job manager; core 1 is reserved for future work.
+**Status:** source release; native host and behavioral-mock tests pass.
+The actual Pico SDK/ARM toolchain was not available in the creation workspace,
+so no UF2 or verified cross-compiled binary is included. Physical clock,
+thermal, DMA, USB and watchdog behavior still need board testing.
 
-## Architecture
+## Build on Windows (Pico SDK 2.2.0)
 
-    PC terminal / Python serial client
-                   | USB CDC
-               CLI shell
-                   |
-       +-----------+-----------+
-       | Runtime assembler     |
-       | Compute/job manager   |
-       +-----------+-----------+
-                   |
-            Pico SDK / MMIO
-             /           \
-          PIO 0          PIO 1
-        32 words        32 words
-       SM0..SM3        SM4..SM7
-             \           /
-             DMA / SRAM buffers
+This release fixes the original linker failure: PICO_STACK_SIZE is now
+0x1000 (4 KiB), matching the default RP2040 SCRATCH_Y stack region. The
+previous 0x2000 setting overflowed it by 4096 bytes. Real stack high-water
+usage has not been measured. Use a fresh build directory.
 
-- **Runtime assembler**: two passes, local labels, relocatable jumps, wrap range,
-  delays, all nine RP2040 PIO instruction families, plus NOP. Errors report line
-  numbers. No flash writes are performed.
-- **Resource manager**: eight explicitly allocated SMs; 32 shared instruction
-  words per PIO block; identical instruction sequences share a load, and the
-  last owner releases it. Checked allocation and GPIO reservation.
-- **Data plane**: individual FIFO transactions or paired 32-bit DMA transfers
-  using hardware DREQ pacing. There are up to 128 input and output words per
-  transaction. Up to six two-channel jobs can run at once, subject to all
-  other resource constraints; RX-only jobs use one DMA channel.
-- **Cooperative scheduler**: asynchronous DMA submits, status, collection,
-  cancellation, timeouts, resource cleanup. The PIO engines and DMA execute
-  independently while the CPU polls job status.
-- **Built-in kernels**: loopback, bitwise inversion, bit reversal, population
-  count, packed 8-bit addition and a GPIO span generator.
-- **Host tooling**: local C tests, behavioral PIO/DMA mock, shell integration
-  tests, Python serial uploader and explicit opt-in hardware smoke test.
+Your previous CMake/Ninja/ARM GCC setup works with the same build flow.
+Extract the new archive, open PowerShell in its pionix folder, and run:
 
-## Files
+```powershell
+$env:PICO_SDK_PATH = "$HOME\.pico-sdk\sdk\2.2.0"
 
-    pionix/
-    ├── CMakeLists.txt       RP2040 target build
-    ├── Makefile             native host tests
-    ├── include/             public module interfaces
-    ├── src/
-    │   ├── main.c          boot + cooperative event loop
-    │   ├── assembler.c     two-pass runtime assembler
-    │   ├── compute.c       state-machine allocator, FIFO, DMA jobs
-    │   ├── kernels.c       built-in source code
-    │   └── shell.c         USB serial command interpreter
-    ├── kernels/            standalone .pio examples
-    ├── tools/pionix.py     optional PC-side tool
-    └── tests/              host tests, mock Pico SDK, shell transcript
-
-## 1. Build and flash
-
-### Prerequisites
-
-- A standard Raspberry Pi Pico/RP2040 board.
-- Pico SDK **2.x**, with its submodules (especially TinyUSB).
-- CMake, GCC ARM embedded toolchain, native build tools, Python 3.
-
-Linux example (Debian/Ubuntu):
-
-```sh
-sudo apt install git cmake build-essential gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib python3
-git clone --recurse-submodules https://github.com/raspberrypi/pico-sdk.git
-export PICO_SDK_PATH="$(realpath pico-sdk)"
-```
-
-On Arch Linux install the equivalent CMake, GCC ARM embedded and newlib
-packages, or use a Pico SDK toolchain installation. On Windows, the official
-Raspberry Pi Pico VS Code extension can install the SDK and compiler; set
-PICO_SDK_PATH to your SDK's absolute path.
-
-From this repository:
-
-```sh
-cmake -S . -B build -DPICO_BOARD=pico -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel
-```
-
-For PowerShell or a different SDK location, pass
--DPICO_SDK_PATH=C:/path/to/pico-sdk (quote paths with spaces) rather than
-setting an environment variable in Bash.
-
-Expected build outputs: **build/pionix.elf** and **build/pionix.uf2**.
-Hold BOOTSEL while connecting USB; copy the generated UF2 to the
-RPI-RP2 mass-storage drive. The board reboots and enumerates as USB serial.
-If using a custom RP2040 board, validate pin mapping and flash configuration
-before using PIO GPIO outputs. This project targets RP2040, not RP2350.
-
-Linux terminal:
-
-```sh
-picocom -b 115200 /dev/ttyACM0
-```
-
-Use the actual device name, and ensure the user has permission to open it.
-On Windows use the appropriate COM port in PuTTY or another serial terminal.
-USB CDC is used; UART console is disabled. The nominal baud rate is for
-terminal compatibility. Use local echo **off** (the shell echoes input).
-Press Enter after connecting to see the prompt.
-
-> Build status: an ARM compiler and Pico SDK were unavailable in the authoring
-> workspace. Firmware/UF2 compilation and real-board execution have **not**
-> been verified. See the host tests and hardware smoke test below.
-
-## 2. First CLI session
-
-```text
-pionix> help
-pionix> info
-pionix> kernels
-pionix> pio list
-pionix> pio load 0 invert
-pionix> pio start 0
-pionix> pio put 0 0x12345678
-pionix> pio get 0
-0xedcba987 (3989547399)
-pionix> pio stop 0
-pionix> dma run 0 3 0 0x12345678 0xffffffff
-0xffffffff (4294967295)
-0xedcba987 (3989547399)
-0x00000000 (0)
-pionix> pio unload 0
-```
-
-Example outputs are the expected values, not captured hardware performance.
-The DMA command performs a fresh start and stops the SM when its requested
-input/output transfers have completed, or when it times out. PIO start
-also performs a fresh start: do not expect to resume at a previous PC.
-
-### PIO arithmetic
-
-```text
-pionix> pio load 0 popcount
-pionix> dma run 0 4 0 0xff 0x80000000 0xffffffff
-0x00000000 (0)
-0x00000008 (8)
-0x00000001 (1)
-0x00000020 (32)
-pionix> pio load 4 add8
-pionix> dma run 4 3 0x0201 0x0503 0xffff
-0x00000003 (3)
-0x00000008 (8)
-0x000001fe (510)
-```
-
-Add8 interprets a word's low byte as A and the next byte as B; upper bits
-are ignored. The result is a 9-bit sum. Internally it computes ~(~A - B)
-with decrement instructions, not a native hardware addition. This is a
-deliberately unconventional experiment, likely slower than ARM addition.
-
-Popcount keeps its count complemented in ISR, shifts out one bit at a
-time, and decrements the complemented count for each set bit. At the end,
-it inverts the result. Built-in popcount, add8, and span require the
-default right-shifting OSR and disabled automatic pulls/pushes.
-
-### Assemble your own kernel over USB
-
-```text
-pionix> pio edit 2 custom
-asm> .program custom
-asm> .wrap_target
-asm> pull block
-asm> mov isr, ::osr
-asm> push block
-asm> .wrap
-asm> .end
-pionix> pio dump 2
-pionix> dma run 2 2 1 0x80000000
-0x80000000 (2147483648)
-0x00000001 (1)
-```
-
-Paste just the assembly, **not** the displayed prompts. The monitor accepts
-CR, LF and CRLF, and supports Backspace, basic line editing and Ctrl-C to
-cancel an unfinished input/editor. The source is compiled only at .end.
-An assembly error does not allocate or partially load a kernel. The source
-and output image are limited to 4095 bytes and 32 instructions, respectively.
-The editor operates on a free SM; unload an existing program first.
-Runtime-loaded programs disappear after reset or power loss.
-
-### Parallel DMA jobs
-
-```text
-pionix> reset
-pionix> pio load 0 popcount
-pionix> pio load 4 reverse
-pionix> dma submit 0 3 0 0xff 0xffffffff
-pionix> dma submit 4 3 1 2 3
-pionix> dma jobs
-pionix> dma result 0
-pionix> dma result 4
-pionix> pio unload 0
-pionix> pio unload 4
-```
-
-Submit to different state machines. For sustained overlap use longer kernels
-or batches. Short jobs may finish before a subsequent USB command arrives.
-DMA result returns resource busy if the corresponding job still runs;
-retry after DMA jobs reports DONE or FAILED. DMA result consumes the result
-slot (including a failed result). DMA cancel discards a pending or
-completed job. Reset aborts jobs and unloads all kernels, without rebooting.
-
-### GPIO/span experiment
-
-If using an otherwise disconnected standard Pico, connect the chosen pins only
-to suitable high-impedance logic inputs (for example a logic analyzer). Use
-the correct 3.3 V logic levels; do not connect outputs to other driven outputs.
-
-```text
-pionix> pio load 2 span
-pionix> pio pins 2 2 4
-pionix> pio clock 2 256
-pionix> pio start 2
-pionix> pio put 2 0x00030064
-pionix> pio put 2 0x00000000
-pionix> pio stop 2
-pionix> pio unload 2
-```
-
-Bits 15:0 are the loop count; bits 19:16 contain a four-bit pin value.
-Span holds that value during its count+1 decrement-loop cycles and
-instruction/command overhead. FIFO stalls can extend the hold indefinitely.
-This is a simple span generator, **not** a pixel-accurate VGA driver.
-
-## 3. Command reference
-
-| Command | Parameters / behavior |
-| --- | --- |
-| help, info | Commands and clock/resource information |
-| kernels, source NAME | List built-ins and their source |
-| pio list | All eight SMs and per-block instruction occupancy |
-| pio load SM NAME | Load built-in program on a free SM |
-| pio edit SM NAME | Enter multiline assembler editor |
-| pio dump SM | Local instructions and calculated relocated jump words |
-| pio start SM | Clean-start from first instruction |
-| pio stop SM | Disable execution; last pin values remain |
-| pio unload SM | Unload program and release reserved GPIOs |
-| pio clock SM DIV | PIO clock = clk_sys / DIV, 1..65536 |
-| pio pins SM BASE COUNT | Reserve 0..5 consecutive output GPIOs (stopped) |
-| pio shift SM right AP PULL_T AU PUSH_T | Configures both shift directions; AP/AU=0 or 1, thresholds 1..32 (stopped); left also supported |
-| pio put SM WORD | FIFO input (bounded wait) |
-| pio get SM | FIFO output (bounded wait) |
-| dma run SM NOUT WORD... | Blocking transaction, NOUT 1..128 |
-| dma submit SM NOUT WORD... | Nonblocking transaction |
-| dma jobs | Job states/counters |
-| dma result SM | Collect and release finished job |
-| dma cancel SM | Abort/discard job |
-| timeout MS | Timeout for FIFO/DMA operations (1..30000 ms) |
-| reset | Release all PIO programs and jobs |
-| clear | ANSI terminal clear |
-
-SM 0..3 maps to PIO0 hardware SM 0..3; SM 4..7 maps to PIO1 hardware
-SM 0..3. Words accept unsigned decimal, hex (0x), binary (0b).
-An input batch must fit in one line and contain no more than 128 words.
-An RX-only job takes no input words. Non-output kernels (e.g. span) use
-the manual FIFO interface; there is no TX-only DMA completion command
-because FIFO delivery alone does not prove a kernel has finished executing.
-
-## 4. Runtime assembler syntax
-
-| Family | Example |
-| --- | --- |
-| JMP | jmp label ; jmp x-- label ; jmp !x label |
-| WAIT | wait 1 gpio 2 ; wait 0 pin 0 ; wait 1 irq 0 rel |
-| IN | in x, 8 |
-| OUT | out x, 8 |
-| PUSH | push block ; push iffull noblock |
-| PULL | pull block ; pull ifempty noblock |
-| MOV | mov isr, osr ; mov x, ~y ; mov isr, ::osr |
-| IRQ | irq 2 ; irq set 2 ; irq wait 1 rel ; irq clear 0 |
-| SET | set x, 31 |
-| NOP | nop [7] |
-
-- Lowercase instructions and registers; case-sensitive labels.
-- Optional .program NAME; .wrap_target; .wrap; defaults wrap over full
-  program. Entry is always the first instruction, so a prologue may appear
-  before .wrap_target.
-- Labels like loop: or loop: jmp x-- loop, without a space before the colon.
-- Semicolon and double-slash comments, comma or whitespace-separated operands.
-- [n] delay in the range 0..31, no side-set.
-- JMP supports !x, x--, !y, y--, x!=y, pin, !osre.
-- JMP addresses are local (0..length-1); SDK relocates them at load time.
-  Computed PC/EXEC instructions use physical PIO semantics and are not
-  automatically relocated: use pio dump to inspect the offset.
-- This is not a full clone of pioasm: no .side_set, .origin, .define,
-  .word, macros, expression evaluation, embedded C blocks or public labels.
-  MOV modifiers must be attached to the source (~x, !x, ::x).
-  Use plain decimal/hex/binary literals, not arithmetic expressions.
-
-## 5. Host client
-
-Optional; firmware itself requires no Python package.
-
-```sh
-python3 -m pip install pyserial
-python3 tools/pionix.py --port /dev/ttyACM0 cmd info
-python3 tools/pionix.py --port /dev/ttyACM0 load 0 kernels/popcount.pio
-python3 tools/pionix.py --port /dev/ttyACM0 cmd dma run 0 3 0 0xff 0xffffffff
-```
-
-Close the other serial terminal first. The client sends Ctrl-C to cancel any
-unfinished shell/editor input when it connects. It does not reboot or unload
-existing programs. The host can keep a directory of PIO code and load files
-on demand; no embedded filesystem is required for this workflow.
-
-## 6. Using the compute API in C
-
-The API is deliberately independent of the shell. Here is a synchronous
-application using the same allocator. Call once after compute_init():
-
-```c
-#include "compute.h"
-#include "kernels.h"
-
-void example(void) {
-    const kernel_t *k = kernel_find("popcount");
-    pio_image_t image;
-    asm_error_t err;
-    if (!k || !pio_assemble(k->source, &image, &err)) return;
-
-    if (compute_load(0, k->name, &image) != COMPUTE_OK) return;
-
-    uint32_t input[] = {0, 0xff, 0xffffffffu};
-    uint32_t output[3];
-    uint64_t elapsed_us;
-    compute_status_t st = compute_dma(
-        0, input, 3, output, 3, 1000, &elapsed_us);
-    if (st == COMPUTE_OK) {
-        // output = {0, 8, 32}
-        // elapsed_us includes software overhead; not an exact PIO cycle count.
+foreach ($tool in @("cmake.exe", "ninja.exe", "arm-none-eabi-gcc.exe")) {
+    if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
+        $file = Get-ChildItem "$HOME\.pico-sdk" -Filter $tool -Recurse -File |
+            Select-Object -First 1
+        if ($file) { $env:Path = "$($file.DirectoryName);$env:Path" }
     }
-    compute_unload(0);
 }
+
+cmake -S . -B build-lab -G Ninja -DPICO_BOARD=pico
+cmake --build build-lab --parallel
+Get-Item .\build-lab\pionix.uf2
 ```
 
-Alternatively use compute_job_submit, poll through compute_poll(),
-and collect via compute_job_result. For extensions, keep all allocator/job
-calls on the monitor's core. The runtime assembler is non-reentrant and uses
-fixed static scratch memory. The API does not provide synchronization across
-ARM cores, and must not be used from interrupt handlers without redesign.
+If the SDK is installed elsewhere, change PICO_SDK_PATH. Requires SDK 2.2.0
+with TinyUSB submodule, ARM GCC, Ninja, CMake and Python. The CMake project
+warns on a different SDK version. On Linux, set PICO_SDK_PATH to the SDK
+2.2.0 checkout and run the same CMake commands. The firmware has no external
+RTOS dependency. The RP2350 is deliberately not targeted.
 
-### DMA protocol and ownership
+Hold BOOTSEL while plugging in the Pico, then copy build-lab/pionix.uf2 to
+the RPI-RP2 drive. Connect to the resulting COM port:
 
-Every job owns up to 128 input and 128 output words in static SRAM. DMA uses
-the private buffers, not raw user-supplied memory addresses. The monitor
-claims channels through the SDK; it arms RX before TX, starts the SM, then
-polls completion. An output-producing kernel must emit the requested output
-count and consume its required input. TX completion means words were handed
-to the FIFO, not necessarily processed. DMA completion is an output-count
-contract, not a general kernel HALT signal; excess results can be dropped.
+```powershell
+[System.IO.Ports.SerialPort]::GetPortNames()
+py -m pip install pyserial
+py -m serial.tools.miniterm COM5 115200
+```
 
-On completion, the engine disables the state machine, clears the FIFOs and
-releases channels. A job result remains in RAM until collected or discarded.
-On timeout or cancellation it aborts the DMA channels before releasing them.
-The core polls jobs, so the recorded time and timeout detection can be late
-by software/USB latency. This is not a real-time watchdog. The firmware does
-not enable DMA interrupts; integrations that add DMA IRQs need to handle
-RP2040 DMA abort errata appropriately.
+Replace COM5 with your port. Press Enter. USB CDC, not UART, is used.
 
-## 7. Testing
+## First validate at stock clock
 
-Run these native tests on a PC with GCC/Clang, Make and Python 3:
+Disconnect experimental external circuitry. Start with short tests.
+
+```text
+info
+clock info
+clock recovery
+bench list
+bench run cpu.integer 10 1
+bench run cpu.popcount 10 1
+bench run pio.popcount 10 1 4
+bench run dma.copy 10 1
+bench run sram.march 10 1
+stress run all 10 1 4
+```
+
+The boot clock is read from the SDK (normally 125 MHz on a standard Pico).
+The firmware does not automatically overclock or raise regulator voltage.
+Stock means the boot clock, not the RP2040 maximum rated 133 MHz.
+The standalone original client is still available, including its destructive
+opt-in smoke test (unloads all PIO programs):
+
+```powershell
+py tools\pionix.py --port COM5 selftest --reset-all
+```
+
+Close miniterm/other serial programs before using the Python client.
+
+## Clock and monitoring commands
+
+| Command | Behavior |
+|---|---|
+| clock info | Configured/FC0-measured clk_sys in kHz, boot clock, estimated die temperature |
+| clock measure | Same measurement (independent reference-clock frequency counter) |
+| temp | Same report, temperature in millidegrees C |
+| clock unlock YES | Explicit one-use permission to request >133 MHz; expires in 30 s |
+| clock set MHz | Integer MHz 48..300; SDK PLL feasibility check; rejects busy PIO/DMA |
+| clock restore | Restore boot clock, clear permission; rejects running/pending PIO jobs |
+| clock recovery | Last watchdog-interrupted experiment metadata retained for this boot |
+| reset | Cancel jobs, unload PIO code, restore boot clock |
+| bench list | Registered benchmark names |
+| bench run TEST PASSES [SEED] [LANES] | Verified benchmark |
+| stress run TEST or all PASSES [SEED] [LANES] | Same verified batch engine; all runs all nine sequentially |
+
+Clock requests beyond 133 MHz require explicit permission every time.
+300 MHz is a software experiment bound, not a safe/specification limit or
+a promise your board supports it. The SDK may reject particular frequencies
+that cannot be synthesized. Configured clock is the SDK's reported value;
+measured clock is FC0 counting against clk_ref. A measured/configured
+difference >1% fails a benchmark. It is not a calibrated laboratory clock.
+
+Example of a deliberately small out-of-spec experiment; only after stock passes:
+
+```text
+clock unlock YES
+clock set 136
+bench run pio.popcount 20 123 4
+clock restore
+```
+
+If the board hangs, unplug/power-cycle it if the watchdog cannot recover.
+Never use a marginal configuration for important data.
+
+### Guardrails and recovery
+
+- No VREG writes; no automatic voltage changes, no flash-divider changes.
+  Overclocking clk_sys also stresses XIP flash timing, SRAM, bus, CPU and PIO.
+  A failure cannot be attributed to a specific subsystem just from this test.
+- The ADC internal temperature estimate uses nominal 3.3 V reference and
+  typical RP2040 transfer coefficients. Calibration/reference errors can be
+  substantial. A conservative policy stops tests at an estimated 65 degrees C
+  or an invalid/out-of-range reading; **not a hardware safety guarantee**.
+  Measure real temperature and supply externally for serious experiments.
+- Watchdog: 6-second timeout; 0..3 scratch registers store a magic marker,
+  attempted kHz, stage and random seed. SDK scratch registers 4..7 are
+  untouched. Stock clock is restored by normal SDK boot after a reset.
+  No overclock setting is persisted in flash; power loss can erase metadata.
+- During a benchmark the watchdog is serviced after verified batches and
+  thermal sampling, not by an unconditional timer interrupt. Existing
+  legacy FIFO/DMA commands blocking for >6 s while overclocked can trigger
+  recovery. In normal overclocked idle shell operation it is serviced from
+  the event loop; thermal checks occur approximately once per second.
+- A 30-second command-inactivity lease restores the boot clock. Verified
+  benchmark execution is exempt while running (checks every pass).
+  Thermal/lease restoration cancels all jobs and unloads all PIO programs;
+  a failed experimental benchmark also performs this emergency restoration.
+  If restore cannot complete, the watchdog should reset. No guarantee that
+  unstable hardware, flash failures, or power faults can be recovered.
+- The earliest failure stops the benchmark; the host stops stepping upward
+  on mismatch, thermal stop, transport failure or invalid response. A PLL
+  rejection alone is logged as unsupported and skipped, without running at
+  the rejected frequency. The host attempts to restore stock after each
+  tested point and reconnect on failure, but may need manual power cycling.
+- The internal watchdog and ADC cannot substitute for an independent
+  power/reset supervisor, calibrated temperature probe, or voltage/current
+  monitoring. Do not leave an experimental board unattended.
+
+Recovery stage values: 1=clock transition/measurement, 2=overclocked idle,
+10..18=benchmark index in bench list order. A recovery flag is only set if
+SDK reports a watchdog-enable reset and the Lab magic exists. If USB
+re-enumerates with a different COM port, inspect it manually.
+
+## Algorithms and performance definitions
+
+Each pass consumes a reproducible LCG stream, plus edge values where
+applicable. CPU multiplication is compared to unsigned shift/add;
+CPU popcount uses bit-parallel SWAR compared with a bit-by-bit reference.
+PIO outputs are checked word-by-word against independent CPU references.
+These verifiers also execute on overclocked silicon, so correlated errors
+can escape detection. In addition, the firmware accumulates a 32-bit
+word fingerprint from three actual output samples per pass/lane; the host
+recomputes the expected fingerprint using independent Python references and
+LCG jump-ahead. This detects some correlated errors, but is sampled (not a
+full host comparison) and hash collisions are possible. Host tests and stock
+reference runs are complementary, not proof of stability.
+
+| Test | Work per pass | Backend | Verification |
+|---|---:|---|---|
+| cpu.integer | 128 words | ARM core 0 | wraparound multiplication vs shift/add |
+| cpu.popcount | 128 words | ARM core 0 | SWAR vs bit count |
+| pio.echo | 128 words/lane | PIO + paired DMA | identity |
+| pio.invert | 128 words/lane | PIO + paired DMA | complement |
+| pio.reverse | 128 words/lane | PIO + paired DMA | reversed bits |
+| pio.popcount | 128 words/lane | PIO + paired DMA | bit-by-bit count |
+| pio.add8 | 128 words/lane | PIO + paired DMA | sum low two bytes |
+| dma.copy | 2048 words | SRAM-to-SRAM DMA | entire copied buffer |
+| sram.march | 12288 checked reads | ARM core 0 + reserved 8 KiB SRAM | March C- style transitions and address-sensitive pattern |
+
+PASSES: 1..10000, seed unsigned 32-bit, LANES: 1..8 (PIO only, ignored for
+other tests). PIO benchmarks allocate only free machines, alternate PIO
+blocks, and clean up their own resources. Identical assembly shares memory
+within each block. A loaded but stopped user kernel remains untouched on
+successful tests; insufficient resources return busy. A benchmark requires no
+running machines or uncollected DMA jobs. Up to six lanes are submitted
+concurrently (two DMA channels per lane), eight lanes are processed in two
+waves, not eight simultaneous DMA pairs. Very short jobs can finish before
+later jobs are submitted. This is measured throughput, not simultaneous
+cycle-perfect execution.
+
+DMA uses two fixed 8 KiB arrays, 32-bit transfers, no user addresses, with
+500 ms per transaction timeout. SRAM testing only touches a reserved 8 KiB
+buffer, not all 264 KiB or live stacks. CPU1, flash XIP isolation, simultaneous
+CPU+PIO stress, VREG control, calibrated voltage/power and DSP/FFT libraries
+are future work, not claimed in this release.
+
+Machine-readable shell records:
+
+    LAB_CLOCK {"stock_khz":125000,"configured_khz":125000,"measured_khz":125000,"temp_mc":32000,"unlocked":false}
+    LAB_RESULT {"test":"cpu.popcount","status":"pass",...}
+
+Numbers above are illustrative, not hardware measurements. Fields:
+
+- configured_khz/measured_khz: requested SDK-reported and measured clk_sys.
+- signature: sampled output fingerprint independently verified by the host.
+- passes/completed, seed, lanes/parallel, words/errors: requested and
+  completed work; a partial failed job may report fewer verified words.
+- work_us: time around workload only (CPU kernel, DMA, March pass, or
+  PIO job submission/polling); for SRAM the timed test includes verification
+  and writes. PIO time includes software/DMA setup, not pure PIO cycles.
+- elapsed_us: whole measured experiment from frequency measurement through
+  passes, excluding allocator setup/cleanup and serial transmission.
+- peak_temp_mc: maximum observed approximate temperature at sample times;
+  INT32_MIN denotes invalid.
+- status: pass, invalid, locked, busy, pll_rejected, thermal_stop,
+  io_failure, mismatch. Pass means the test completed and detected no errors,
+  not a guaranteed stable clock.
+
+Host words_per_s = checked words / work_us; blank when time is zero.
+For DMA, payload MB/s = words_per_s*4/1e6. Counting read+write traffic doubles
+the theoretical payload bytes, not a separate measured SRAM bandwidth.
+Use the same algorithm, seed, lanes, passes and temperature for comparisons.
+Do not compare SRAM checked reads to CPU arithmetic operations as equivalent
+MOPS. For short runs, timer granularity and setup cost matter.
+
+## Windows-compatible automatic sweeps
+
+From the project directory (close the serial terminal first):
+
+```powershell
+py -m pip install pyserial
+
+# Stock only; nine tests, 20 passes each, four PIO lanes.
+py tools\lab_runner.py --port COM5
+
+# Compare CPU vs PIO popcount at stock.
+py tools\lab_runner.py --port COM5 --tests cpu.popcount pio.popcount --passes 100 --lanes 4
+
+# Explicit experimental sweep, starting with a stock baseline.
+py tools\lab_runner.py --port COM5 --start 133 --stop 150 --step 2 --allow-overclock --passes 20 --lanes 4 --output experiments
+```
+
+Use --timeout (seconds) for long tests; --reconnect-seconds controls the
+bounded reconnect attempt on the same COM port. It never advances to
+higher frequencies after a failure. The runner checks configured and
+measured frequency, seed, pass/word counts, lanes, temperature, output-sample
+fingerprint and error status independently of the reported pass flag. It logs the attempt before
+sending each clock request or workload; an unmatched pending event identifies
+an interrupted run. It records a point pass only when every selected test
+passes, and returns exit code 1 if the sweep fails. Unsupported PLL points
+are marked separately (not passes). It always includes the SDK boot clock
+as a baseline before testing the requested range.
+
+Output:
+
+    experiments/
+      sweep-<run_id>.csv
+      experiments.sqlite3
+
+SQLite is the authoritative append-only event table; every event is committed
+before CSV append/flush. A host crash in the small gap may leave CSV behind.
+Rows include UTC, run ID, phase, requested MHz, configured/measured kHz,
+test, status, pass counts, seed, lanes, signature, words, errors, time, temperature,
+throughput and JSON details. No simulated benchmarks are written to the
+user's real experiment database by the test suite.
+
+Example query (SQLite CLI, if installed):
+
+```sql
+SELECT requested_mhz, test, words_per_s, peak_temp_mc, errors
+FROM events
+WHERE phase = 'bench' AND status = 'pass'
+ORDER BY requested_mhz, test;
+```
+
+Best *observed tested* passing point of a particular run:
+
+```sql
+SELECT run_id, MAX(requested_mhz) AS max_tested_pass_mhz
+FROM events WHERE phase='point' AND status='pass'
+GROUP BY run_id;
+```
+
+This does not extrapolate stability or include untested workloads. Use more
+passes, repeat with different seeds, and independently monitor temperature.
+
+## Source and extension layout
+
+    src/lab.c          clock policy, watchdog markers, algorithm registry, runner
+    src/lab_hw.c       actual SDK clock/ADC/watchdog/DMA adapter
+    include/lab*.h     policy interfaces and result record
+    tools/lab_runner.py  experiment orchestration and journal
+    tests/test_lab.c  clock and benchmark behavioral tests
+    tests/test_runner.py  fake serial device tests
+    tests/test_lab_shell.py  native shell transcript tests
+    tests/mock/lab_hw_mock.c  deterministic mock board adapter
+    docs/PIO_MANUAL.md  original full PIO command and assembly reference
+
+Original assembler.c, compute.c, kernels.c and their public headers remain
+unchanged byte-for-byte from 0.1.0. All original PIO commands still work.
+The root shell/main/CMake were extended. The bench registry in lab.c is
+intentionally simple so you can add CPU, PIO or hybrid algorithms; register
+a stable name, workload, independent reference, work unit and cleanup path,
+then extend the host runner's expected work-count contract.
+
+## Validation
+
+Run native tests on a PC with C11 GCC/Clang, Make and Python 3:
 
 ```sh
 make test
 ```
 
-Tests check assembler encodings, syntax and bounds, shared code allocation,
-PIO relocation in a host behavioral model, exhaustion, GPIO ownership, FIFO
-round-trip, parallel DMA jobs, 128-word randomized arithmetic batches,
-timeouts, cancellation, rollback, reset, and a complete shell session.
-The model implements only the tested subset of PIO, not electrical or cycle
-behavior, auto-shifting, pin timing, interrupts or bus contention. Its
-measured timings are meaningless for a physical RP2040.
-
-After building and flashing, run an **opt-in destructive** on-device check.
-This resets all PioNix programs/jobs before and after the test:
-
-```sh
-python3 tools/pionix.py --port /dev/ttyACM0 selftest --reset-all
-```
-
-The check compares results for the five arithmetic/streaming kernels using
-physical DMA and PIO. Disconnect external experimental wiring if needed.
-No hardware execution was performed in the creation environment.
+Host tests use a deterministic behavioral mock and fake serial transport;
+clock/temperature values are not physical measurements. The target adapter
+is syntax-compiled against mock declarations, which cannot verify SDK ABI,
+ARM linking, USB, watchdog hardware behavior, or overclock stability.
+Read TEST_REPORT.txt for exact executed checks. On your actual board,
+verify the stock test suite, clock measurement, recovery and thermal
+readings before trying any frequency beyond rating. A successful build
+or zero detected errors is not a guarantee of reliability.
 
 ### GitHub Actions CI and releases
 
 `.github/workflows/build.yml` runs on pushes, pull requests and manual dispatch:
 
-- `host-tests`: runs `make test` and checks Python syntax.
+- `host-tests`: runs `make test` (C tests, lab tests, shell transcripts and
+  host runner tests) and checks Python syntax.
 - `firmware`: checks out Pico SDK 2.2.0 with submodules, installs the
   `13.2.Rel1` ARM toolchain, and builds the RP2040 firmware (`PICO_BOARD=pico`,
   Release). The resulting `pionix.uf2`, `pionix.elf`, `pionix.bin`,
   `pionix.hex`, `pionix.dis` and `pionix.elf.map` are uploaded as the
   `pionix-firmware` workflow artifact.
 
-Pushing a `v*` tag (for example `v0.1.0`) additionally runs the `release` job,
+Pushing a `v*` tag (for example `v0.3.0`) additionally runs the `release` job,
 which publishes a GitHub Release page for that tag with all build outputs and
 `SHA256SUMS.txt` attached and automatically generated release notes. Build
-directories are excluded from Git via `.gitignore`.
-
-### Validation recorded during creation
-
-- Native C11 compilation with -Wall -Wextra -Wshadow -Wpedantic -Werror.
-- All native assembler, runtime-model, arithmetic and shell tests passed.
-- AddressSanitizer and UndefinedBehaviorSanitizer tests passed with leak
-  detection disabled (LeakSanitizer could not run in the container).
-- Python files passed bytecode compilation. Actual USB transport not tested.
-- No target build, no flashed board, and no measured MOPS claims.
-
-## 8. Boundaries and extension roadmap
-
-This is trusted, single-user firmware. Do not execute arbitrary untrusted
-PIO code. There is no sandbox: instructions such as computed PC/EXEC, IRQ
-and pin reads can access shared PIO state. Pin reservation prevents overlap
-through the monitor's API, not malicious program behavior. GPIO outputs are
-initialized low upon startup. Stopping an SM preserves its last output;
-unloading returns reserved pins to input/SIO. Restricted pin list excludes
-the standard Pico's board-specific GP23, GP24, GP25, GP29. There is no
-voltage or electrical conflict detection.
-
-Suggested order of development:
-
-1. **Hardware validation**: build/flash, smoke test, verify PIO timing with a
-   logic analyzer, inspect real DMA throughput and timeout behavior.
-2. **Trace and debug**: hardware register snapshots (PC, FIFO levels, flags);
-   cycle-aware instruction stepping; full disassembler and safe status reports.
-3. **Storage**: flash LittleFS plus power-loss-safe program manifests. Avoid
-   flash erase/program during XIP or critical USB/PIO scheduling; use the SDK's
-   safe flash execution mechanism and a dedicated storage partition.
-4. **Dataflow**: buffered PIO RX → SRAM → PIO TX DMA links with backpressure;
-   allocate staging buffers and DREQ-aware DMA pairs. Avoid assuming direct
-   SM-to-SM FIFO routing or two simultaneous DREQ sources on one DMA channel.
-5. **Core 1**: CPU worker queue and a multicore-safe memory-ownership protocol.
-6. **Compute compiler**: typed graph IR, assembler support for side-set,
-   code/data stream scheduling, allocation and benchmark reporting.
-7. **Kernel packages**: metadata for expected input/output counts, dependencies,
-   shift direction, clocks, pins, and resource limits; persistent install
-   and command namespace.
+directories and experiment logs are excluded from Git via `.gitignore`.
 
 ## References
 
-- Raspberry Pi Pico SDK: https://github.com/raspberrypi/pico-sdk
-- Hardware API reference: https://www.raspberrypi.com/documentation/pico-sdk/hardware.html
-- RP2040 datasheet: https://datasheets.raspberrypi.com/rp2040/rp2040-datasheet.pdf
-- Pico examples: https://github.com/raspberrypi/pico-examples
+Pico SDK 2.2.0: https://github.com/raspberrypi/pico-sdk/tree/2.2.0
+Hardware APIs: https://www.raspberrypi.com/documentation/pico-sdk/hardware.html
+RP2040 datasheet: https://datasheets.raspberrypi.com/rp2040/rp2040-datasheet.pdf

@@ -1,21 +1,121 @@
-PioNix 0.1.0 — host validation
-
+PioNix Compute Lab 0.3.0 — validation
 gcc (Debian 14.2.0-19) 14.2.0
 Python 3.12.16
+rm -rf build-host
+mkdir -p build-host
+cc -O2 -g -std=c11 -Wall -Wextra -Wshadow -Wpedantic -Werror -Iinclude -Itests/mock src/assembler.c src/kernels.c src/compute.c tests/mock/mock.c tests/test.c -o build-host/tests
+mkdir -p build-host
+cc -O2 -g -std=c11 -Wall -Wextra -Wshadow -Wpedantic -Werror -Iinclude -Itests/mock src/assembler.c src/kernels.c src/compute.c src/shell.c src/lab.c tests/mock/lab_hw_mock.c tests/mock/mock.c tests/shell_driver.c -o build-host/shell-test
+mkdir -p build-host
+cc -O2 -g -std=c11 -Wall -Wextra -Wshadow -Wpedantic -Werror -Iinclude -Itests/mock src/assembler.c src/kernels.c src/compute.c src/lab.c tests/mock/mock.c tests/mock/lab_hw_mock.c tests/test_lab.c -o build-host/lab-test
+mkdir -p build-host
+cc -O2 -g -std=c11 -Wall -Wextra -Wshadow -Wpedantic -Werror -Iinclude -Itests/mock -c src/main.c -o build-host/main.o
+mkdir -p build-host
+cc -O2 -g -std=c11 -Wall -Wextra -Wshadow -Wpedantic -Werror -Iinclude -Itests/mock -c src/lab_hw.c -o build-host/lab_hw.o
 ./build-host/tests
 PASS assembler: encoding, labels, wraps, numeric syntax, bounds, rejection, built-ins
 PASS runtime (mock): program dedup/relocation, exhaustion, GPIO conflicts, FIFO,
      parallel DMA, all five compute kernels, timeout, cancellation, rollback, reset
 All host tests passed.
+./build-host/lab-test
+
+LAB_NOTICE clock lease expired; restored stock, cleared PIO resources
+
+LAB_NOTICE thermal stop; restored stock, cleared PIO resources
+PASS lab: opt-in, clock rejection, watchdog metadata, thermal stop, all nine tests, DMA fault injection, cleanup
 python3 tests/test_shell.py ./build-host/shell-test
 PASS shell transcript: manual FIFO, DMA, runtime assembly, errors, jobs, reset
+python3 tests/test_lab_shell.py ./build-host/shell-test
+PASS lab shell: guarded clock change, measurement, benchmark, stress all, restoration, recovery report
+python3 tests/test_runner.py
+boot             - MHz -              normal
+restore        125 MHz -              pass
+clock_attempt  125 MHz -              pending
+clock          125 MHz -              configured
+bench_attempt  125 MHz pio.popcount   pending
+bench          125 MHz pio.popcount   pass
+point          125 MHz -              pass
+restore        125 MHz -              pass
+clock_attempt  136 MHz -              pending
+clock          136 MHz -              configured
+bench_attempt  136 MHz pio.popcount   pending
+bench          136 MHz pio.popcount   mismatch
+failure        136 MHz pio.popcount   stopped
+recovery       136 MHz -              connected
+restore        125 MHz -              pass
+finish           - MHz -              failed
+boot             - MHz -              normal
+restore        125 MHz -              pass
+clock_attempt  125 MHz -              pending
+clock          125 MHz -              configured
+bench_attempt  125 MHz pio.popcount   pending
+bench          125 MHz pio.popcount   pass
+point          125 MHz -              pass
+restore        125 MHz -              pass
+clock_attempt  136 MHz -              pending
+clock          136 MHz -              configured
+bench_attempt  136 MHz pio.popcount   pending
+failure        136 MHz pio.popcount   stopped
+recovery       136 MHz -              connected
+restore        125 MHz -              pass
+finish           - MHz -              failed
+boot             - MHz -              normal
+restore        125 MHz -              pass
+clock_attempt  125 MHz -              pending
+clock          125 MHz -              configured
+bench_attempt  125 MHz pio.popcount   pending
+bench          125 MHz pio.popcount   pass
+point          125 MHz -              pass
+restore        125 MHz -              pass
+clock_attempt  136 MHz -              pending
+clock          136 MHz -              configured
+bench_attempt  136 MHz pio.popcount   pending
+bench          136 MHz pio.popcount   host_rejected
+failure        136 MHz pio.popcount   stopped
+recovery       136 MHz -              connected
+restore        125 MHz -              pass
+finish           - MHz -              failed
+.boot             - MHz -              normal
+failure          - MHz -              stopped
+recovery         - MHz -              connected
+restore        125 MHz -              pass
+finish           - MHz -              failed
+..boot             - MHz -              normal
+restore        125 MHz -              pass
+clock_attempt  125 MHz -              pending
+clock          125 MHz -              configured
+bench_attempt  125 MHz pio.popcount   pending
+bench          125 MHz pio.popcount   pass
+point          125 MHz -              pass
+restore        125 MHz -              pass
+clock_attempt  136 MHz -              pending
+clock          136 MHz -              configured
+bench_attempt  136 MHz pio.popcount   pending
+bench          136 MHz pio.popcount   pass
+point          136 MHz -              pass
+restore        125 MHz -              pass
+clock_attempt  137 MHz -              pending
+clock          137 MHz -              unsupported
+restore        125 MHz -              pass
+clock_attempt  138 MHz -              pending
+clock          138 MHz -              configured
+bench_attempt  138 MHz pio.popcount   pending
+bench          138 MHz pio.popcount   pass
+point          138 MHz -              pass
+restore        125 MHz -              pass
+finish           - MHz -              complete
+.
+----------------------------------------------------------------------
+Ran 4 tests in 0.041s
 
-ASan/UBSan (LeakSanitizer disabled due to execution environment):
-PASS assembler: encoding, labels, wraps, numeric syntax, bounds, rejection, built-ins
-PASS runtime (mock): program dedup/relocation, exhaustion, GPIO conflicts, FIFO,
-     parallel DMA, all five compute kernels, timeout, cancellation, rollback, reset
-All host tests passed.
+OK
+ASan/UBSan lab behavioral tests (LeakSanitizer disabled in this environment)
 
-Python syntax: PASS
-RP2040 target compilation: NOT RUN (SDK and cross compiler not installed).
-Physical USB/PIO/DMA validation: NOT RUN.
+LAB_NOTICE clock lease expired; restored stock, cleared PIO resources
+
+LAB_NOTICE thermal stop; restored stock, cleared PIO resources
+PASS lab: opt-in, clock rejection, watchdog metadata, thermal stop, all nine tests, DMA fault injection, cleanup
+Python compile: PASS
+Target adapter compiled against mock headers, not actual SDK.
+Pico SDK 2.2.0 ARM cross-compile: NOT RUN (SDK/toolchain unavailable).
+Physical hardware testing: NOT RUN.
